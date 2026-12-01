@@ -120,9 +120,9 @@ async def test_lightrag_rebuild_persists_binding_after_meta_under_write_ownershi
     original_persist = binding.persist_binding
     calls = []
 
-    def persist(*args):
-        root = storage.latest_published_root(tmp_path / "kb")
-        assert root is not None
+    def persist(*args, **kwargs):
+        root = tmp_path / "kb" / "version-2"
+        assert storage.latest_published_root(tmp_path / "kb") == old
         assert (
             json.loads((root / "meta.json").read_text())["embedding_model"]
             == f"embed-{target_model}"
@@ -133,7 +133,8 @@ async def test_lightrag_rebuild_persists_binding_after_meta_under_write_ownershi
         calls.append(True)
         if failure == "binding":
             raise OSError("binding publication failed")
-        original_persist(*args)
+        original_persist(*args, **kwargs)
+        assert storage.latest_published_root(tmp_path / "kb") == root
 
     monkeypatch.setattr(binding, "persist_binding", persist)
     if failure == "metadata":
@@ -160,7 +161,9 @@ async def test_lightrag_rebuild_persists_binding_after_meta_under_write_ownershi
         assert await service.initialize("kb", ["doc"], embedding_selection=selection(target_model))
         assert calls == [True]
         assert read_entry(tmp_path)["embedding_selection"] == selection(target_model)
-        assert storage.latest_published_root(tmp_path / "kb").name == "version-2"
+        published = storage.latest_published_root(tmp_path / "kb")
+        assert published.name == "version-2"
+        assert "binding_publication_id" not in json.loads((published / "meta.json").read_text())
     with write_ownership(tmp_path / "kb"):
         pass  # Ownership is released on success and failure.
 

@@ -227,10 +227,16 @@ def _service(base_dir):
     return KnowledgeBaseConfigService(Path(base_dir) / "kb_config.json")
 
 
-def persist_binding(base_dir, kb_name: str, selection: dict, config) -> None:
-    _service(base_dir).set_kb_config(
-        kb_name, {**binding_fields(selection, config), "needs_reindex": False}
-    )
+def persist_binding(
+    base_dir, kb_name: str, selection: dict, config, *, publication: tuple[str, str] | None = None
+) -> None:
+    service = _service(base_dir)
+    updates = {**binding_fields(selection, config), "needs_reindex": False}
+    if publication is not None:
+        version, publication_id = publication
+        commits = service.get_kb_config(kb_name).get("lightrag_binding_publications") or {}
+        updates["lightrag_binding_publications"] = {**commits, version: publication_id}
+    service.set_kb_config(kb_name, updates)
 
 
 def with_kb_embedding(method):
@@ -315,8 +321,13 @@ def with_kb_embedding(method):
                         "The knowledge-base embedding binding changed before indexing started; resubmit the operation."
                     )
 
-            def publish_binding():
-                persist_binding(self.kb_base_dir, kb_name, selection, config)
+            def publish_binding(publication=None):
+                if publication is None:
+                    persist_binding(self.kb_base_dir, kb_name, selection, config)
+                else:
+                    persist_binding(
+                        self.kb_base_dir, kb_name, selection, config, publication=publication
+                    )
 
             # LightRAG invokes both callbacks under its existing write ownership.
             kwargs["validate_embedding_binding"] = validate_binding

@@ -114,6 +114,30 @@ def visible_run(kb_dir: Path) -> dict[str, Any] | None:
         alive = False
     if alive:
         return value
+    publication_version = value.get("publication_version")
+    if value.get("provider") == "lightrag" and isinstance(publication_version, str):
+        from deeptutor.services.rag.pipelines.lightrag.storage import meta_is_native_published
+
+        if (
+            Path(publication_version).name == publication_version
+            and publication_version not in {".", ".."}
+            and meta_is_native_published(Path(kb_dir) / publication_version)
+        ):
+            sources = set(value.get("publication_sources") or [])
+            documents = {
+                key: {**doc, "status": "completed"} if key in sources else doc
+                for key, doc in value["documents"].items()
+            }
+            partial = any(
+                doc.get("status") in {"failed", "unknown", "pending", "parsing"}
+                for doc in documents.values()
+            )
+            return {
+                **value,
+                "state": "partial" if partial else "completed",
+                "documents": documents,
+                "usable_version": publication_version,
+            }
     documents = {
         key: {
             **doc,
@@ -310,6 +334,13 @@ class IndexingRun:
         """Record the unpublished output that a retry may resume."""
         self.data["candidate_storage"] = str(storage_dir)
         self._save()
+
+    def prepare_publication(self, version: str, sources: list[str]) -> None:
+        with self._mutex:
+            self.check()
+            self.data["publication_version"] = version
+            self.data["publication_sources"] = [self.source_key(Path(source)) for source in sources]
+            self._save()
 
     def source_key(self, source: Path) -> str:
         try:

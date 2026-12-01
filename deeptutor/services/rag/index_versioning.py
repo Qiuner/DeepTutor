@@ -179,6 +179,7 @@ def _entry_from_flat_version(version_dir: Path) -> dict[str, Any]:
             ready = bool(
                 adapter_schema == 2
                 and stored_meta.get("state") == "published"
+                and lightrag_binding_committed(version_dir, stored_meta)
                 and _native_lightrag_output_ready(version_dir, stored_meta)
             )
     meta["ready"] = ready
@@ -186,6 +187,18 @@ def _entry_from_flat_version(version_dir: Path) -> dict[str, Any]:
     meta["version_path"] = str(version_dir)
     meta["layout"] = "flat"
     return meta
+
+
+def lightrag_binding_committed(version_dir: Path, meta: dict[str, Any]) -> bool:
+    publication_id = meta.get("binding_publication_id")
+    if publication_id is None:
+        return True
+    kb_dir = version_dir.parent
+    config = _read_json(kb_dir.parent / "kb_config.json") or {}
+    knowledge_bases = config.get("knowledge_bases")
+    entry = knowledge_bases.get(kb_dir.name) if isinstance(knowledge_bases, dict) else None
+    commits = entry.get("lightrag_binding_publications") if isinstance(entry, dict) else None
+    return isinstance(commits, dict) and commits.get(version_dir.name) == publication_id
 
 
 def _entry_from_legacy_nested(kb_dir: Path, version_dir: Path) -> dict[str, Any]:

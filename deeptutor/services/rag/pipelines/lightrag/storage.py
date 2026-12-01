@@ -206,6 +206,8 @@ def _read_meta(root_dir: Path) -> dict[str, Any] | None:
 def meta_is_native_published(root_dir: Path | None) -> bool:
     if root_dir is None:
         return False
+    from deeptutor.services.rag.index_versioning import lightrag_binding_committed
+
     meta = _read_meta(Path(root_dir))
     return bool(
         meta
@@ -214,6 +216,7 @@ def meta_is_native_published(root_dir: Path | None) -> bool:
         and meta.get("lightrag_adapter_schema") == ADAPTER_SCHEMA
         and meta.get("parser_bridge_schema") == 1
         and meta.get("state") == PUBLISHED_STATE
+        and lightrag_binding_committed(Path(root_dir), meta)
         and has_output(Path(root_dir))
     )
 
@@ -298,6 +301,7 @@ def write_meta(
     *,
     indexing_policy: dict[str, Any] | None = None,
     embedding_config: EmbeddingConfig | None = None,
+    binding_publication_id: str | None = None,
 ) -> None:
     """Write a flat-layout ``meta.json`` so the version lists as ready.
 
@@ -344,7 +348,16 @@ def write_meta(
         or {"policy": "legacy_unpinned"},
         **embedding_fields,
     }
+    if binding_publication_id is not None:
+        payload["binding_publication_id"] = binding_publication_id
     atomic_write_json(target / META_FILENAME, payload)
+
+
+def finalize_binding_publication(root_dir: Path) -> None:
+    """Make the committed index self-contained for copying or exporting."""
+    meta = _read_meta(root_dir)
+    if meta is not None and meta.pop("binding_publication_id", None) is not None:
+        atomic_write_json(root_dir / META_FILENAME, meta)
 
 
 __all__ = [

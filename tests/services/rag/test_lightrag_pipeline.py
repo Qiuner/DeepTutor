@@ -824,6 +824,55 @@ def test_atomic_meta_failure_leaves_new_candidate_unpublished(tmp_path: Path, mo
     assert storage.latest_published_root(kb_dir) == old
 
 
+@pytest.mark.parametrize("binding_committed", [False, True])
+def test_rebuild_restart_uses_binding_commit_to_recover_publication(
+    tmp_path: Path, monkeypatch, binding_committed: bool
+) -> None:
+    from deeptutor.knowledge.indexing_run import IndexingRun, load_run, visible_run
+    from deeptutor.knowledge.progress_tracker import visible_progress
+    from deeptutor.services.file_io import atomic_write_json
+    from deeptutor.services.rag.embedding_binding import persist_binding
+
+    kb_dir = tmp_path / "kb"
+    old = kb_dir / "version-1"
+    candidate = kb_dir / "version-2"
+    _write_published_version(old)
+    candidate.mkdir()
+    (candidate / "kv_store_doc_status.json").write_text(
+        json.dumps({"doc": {"status": "processed", "chunks_list": ["chunk"]}}),
+        encoding="utf-8",
+    )
+    config = _indexing_snapshot().embedding_config
+    monkeypatch.setattr(engine, "installed_version", lambda: "test")
+    monkeypatch.setattr(storage, "finalize_binding_publication", lambda _root: None)
+    pipeline = LightRagPipeline(kb_base_dir=str(tmp_path))
+
+    def publish_binding(publication):
+        if binding_committed:
+            persist_binding(
+                tmp_path,
+                "kb",
+                {"profile_id": "profile", "model_id": "model"},
+                config,
+                publication=publication,
+            )
+
+    with IndexingRun(kb_dir, [], provider="lightrag") as run:
+        pipeline._publish_new_version(candidate, {}, config, publish_binding, indexed_paths=[])
+        prepared = load_run(kb_dir)
+    # Restore the prepared journal as a killed worker would have left it.
+    atomic_write_json(run.path, {**prepared, "pid": -1})
+
+    progress = visible_progress(
+        {"stage": "completed", "publication_version": candidate.name}, kb_dir
+    )
+    visible = visible_run(kb_dir)
+    assert storage.latest_published_root(kb_dir) == (candidate if binding_committed else old)
+    assert progress["stage"] == ("completed" if binding_committed else "processing_documents")
+    assert visible["state"] == ("completed" if binding_committed else "interrupted")
+    assert visible["usable_version"] == (candidate.name if binding_committed else None)
+
+
 def test_append_metadata_refresh_failure_preserves_published_success(
     tmp_path: Path, monkeypatch
 ) -> None:

@@ -541,7 +541,7 @@ def test_concurrent_first_writers_do_not_publish_different_policies(
     monkeypatch.setattr(
         storage,
         "write_meta",
-        lambda root, *, indexing_policy, embedding_config: _published(root, indexing_policy),
+        lambda root, *, indexing_policy, **kwargs: _published(root, indexing_policy),
     )
 
     async def exercise():

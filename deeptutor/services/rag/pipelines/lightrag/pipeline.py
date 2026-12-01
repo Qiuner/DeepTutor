@@ -403,12 +403,27 @@ class LightRagPipeline:
         root_dir: Path,
         policy: dict[str, Any],
         embedding_config: Any,
-        publish_binding: Callable[[], None] | None,
+        publish_binding: Callable[..., None] | None,
+        *,
+        indexed_paths: List[str] | None = None,
     ) -> None:
-        storage.write_meta(root_dir, indexing_policy=policy, embedding_config=embedding_config)
+        from uuid import uuid4
+
+        from deeptutor.services.parsing.progress import current_run
+
+        run = current_run()
+        if run is not None and indexed_paths is not None:
+            run.prepare_publication(root_dir.name, indexed_paths)
+        publication_id = uuid4().hex if publish_binding is not None else None
+        storage.write_meta(
+            root_dir,
+            indexing_policy=policy,
+            embedding_config=embedding_config,
+            binding_publication_id=publication_id,
+        )
         try:
-            if publish_binding is not None:
-                publish_binding()
+            if publish_binding is not None and publication_id is not None:
+                publish_binding((root_dir.name, publication_id))
         except BaseException:
             # A same-embedding rebuild would otherwise become the newest
             # compatible version even though its binding publication failed.
@@ -416,6 +431,15 @@ class LightRagPipeline:
             # its data and the previous version for recovery.
             (root_dir / "meta.json").unlink()
             raise
+        if publication_id is not None:
+            try:
+                storage.finalize_binding_publication(root_dir)
+            except OSError:
+                self.logger.warning(
+                    "LightRAG index committed; could not finalize portable metadata", exc_info=True
+                )
+        if run is not None and indexed_paths is not None:
+            run.data["usable_version"] = root_dir.name
 
     async def _initialize_owned(self, kb_name: str, file_paths: List[str], **kwargs) -> bool:
         self._ensure_available()
@@ -459,6 +483,7 @@ class LightRagPipeline:
                 policy,
                 snapshot.embedding_config,
                 kwargs.get("publish_embedding_binding") if outcome.complete else None,
+                indexed_paths=file_paths if outcome.complete else None,
             )
             self._clear_pending_policy(kb_name)
             if outcome.complete and (indexed_file_callback := kwargs.get("indexed_file_callback")):
@@ -561,6 +586,7 @@ class LightRagPipeline:
                     policy,
                     snapshot.embedding_config,
                     kwargs.get("publish_embedding_binding") if outcome.complete else None,
+                    indexed_paths=file_paths if outcome.complete else None,
                 )
                 self._clear_pending_policy(kb_name)
             else:
